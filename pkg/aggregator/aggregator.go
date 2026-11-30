@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"sort"
 	"strconv"
 	"sync"
@@ -146,6 +147,8 @@ func (c *Collector) CollectAll() ([]gpu.Metrics, error) {
 		merged = append(merged, res.devices...)
 	}
 
+	c.dropStaleConns(addrs)
+
 	if len(failed) > 0 {
 		c.cfg.Logger.Warn("Some agents did not answer; aggregating the rest of the fleet",
 			zap.Int("failed", len(failed)),
@@ -194,6 +197,21 @@ func (c *Collector) DeviceCount() (int, error) {
 
 // DriverVersion has no cluster-wide meaning; agents may run different drivers.
 func (c *Collector) DriverVersion() string { return "" }
+
+// dropStaleConns closes pooled connections to addresses that are no longer
+// discovered. Agent pods are rescheduled and their addresses change, so without
+// this the pool grows and gRPC keeps retrying endpoints that are gone.
+func (c *Collector) dropStaleConns(alive []string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for addr, conn := range c.conns {
+		if slices.Contains(alive, addr) {
+			continue
+		}
+		_ = conn.Close()
+		delete(c.conns, addr)
+	}
+}
 
 // Close releases the pooled agent connections.
 func (c *Collector) Close() error {
