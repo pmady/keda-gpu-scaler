@@ -49,6 +49,19 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 
 {{/*
+Selector labels for the aggregator Deployment and Service.
+
+The aggregator runs as a Deployment next to the agent DaemonSet, and the
+DaemonSet's selector is immutable, so the aggregator gets its own
+app.kubernetes.io/name instead of an extra label on the agents. That keeps the
+agent Service from returning aggregator addresses.
+*/}}
+{{- define "keda-gpu-scaler.aggregatorSelectorLabels" -}}
+app.kubernetes.io/name: {{ printf "%s-aggregator" (include "keda-gpu-scaler.name" .) | trunc 63 | trimSuffix "-" }}
+app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end }}
+
+{{/*
 Create the name of the service account to use
 */}}
 {{- define "keda-gpu-scaler.serviceAccountName" -}}

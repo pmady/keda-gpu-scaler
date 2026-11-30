@@ -20,6 +20,6 @@ spec:
       name: metrics
     {{- end }}
   selector:
-    {{- include "keda-gpu-scaler.selectorLabels" . | nindent 4 }}
+    {{- include "keda-gpu-scaler.aggregatorSelectorLabels" . | nindent 4 }}
     app.kubernetes.io/component: aggregator
 {{- end }}

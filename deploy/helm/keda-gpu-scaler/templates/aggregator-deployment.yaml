@@ -12,7 +12,7 @@ spec:
   replicas: {{ .Values.aggregator.replicas }}
   selector:
     matchLabels:
-      {{- include "keda-gpu-scaler.selectorLabels" . | nindent 6 }}
+      {{- include "keda-gpu-scaler.aggregatorSelectorLabels" . | nindent 6 }}
       app.kubernetes.io/component: aggregator
   template:
     metadata:
@@ -21,7 +21,7 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       labels:
-        {{- include "keda-gpu-scaler.selectorLabels" . | nindent 8 }}
+        {{- include "keda-gpu-scaler.aggregatorSelectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: aggregator
     spec:
       {{- with .Values.imagePullSecrets }}
