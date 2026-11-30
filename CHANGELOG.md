@@ -6,6 +6,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [v1.1.0] - 2026-11-30
+
+### Added
+
+- **Cross-node GPU aggregation** ([#113](https://github.com/pmady/keda-gpu-scaler/issues/113), [#259](https://github.com/pmady/keda-gpu-scaler/pull/259)). A new `--role` flag splits the scaler in two. `--role=agent` runs on every GPU node and serves that node's GPUs over an internal `NodeMetrics` gRPC service. `--role=aggregator` runs as a GPU-less Deployment, finds the agents through a headless Service, merges every GPU into one list and answers KEDA, so `avg`, `p95` and `p99` are computed over the whole fleet. An agent that misses `--agent-timeout` (default `2s`) drops out of that poll. If no agent answers, the last good result is served for `--agent-staleness` (default `30s`), after which the health check reports `NOT_SERVING`. `gpuIndex` is not available in this mode; use `gpu_uuid`. In Helm, set `aggregator.enabled=true` and point the ScaledObject at `<fullname>-aggregator`. The default `--role=combined` behaves as before. Contributed by @pingxin403.
+
+### Changed
+
+- The health check log messages no longer mention NVML, since in aggregator mode the check polls the agents.
+
+### Fixed
+
+- The docs said the binaries cannot start without the NVIDIA driver. `--mock-gpus` runs them on any host, and without it the startup error is `no supported GPU device found`. The getting started guide, FAQ and HPC page now say so ([#258](https://github.com/pmady/keda-gpu-scaler/pull/258)). Contributed by @pingxin403.
+- `golang.org/x/net` is bumped to v0.63.0 for CVE-2026-78661.
+
+### Dependencies
+
+- `google.golang.org/grpc` 1.85.0, `nvidia/cuda` base image 13.5.0, and routine GitHub Actions and docs tooling updates.
+
+## [v1.0.2] - 2026-10-12
+
+Changes released across v0.6.0, v1.0.0, v1.0.1 and v1.0.2.
+
 ### Added
 
 - **Synthetic GPU mode for clusters without hardware.** `--mock-gpus=N` (with `--mock-gpu-utilization`, default 50) makes the scaler serve N fixed synthetic devices instead of reading NVML, so the KEDA integration can be tried on kind, k3d or a lab cluster with no GPUs. Exposed in the Helm chart as `mock.enabled`, `mock.gpus` and `mock.utilization`; see "Try it without a GPU" in the getting started guide.
