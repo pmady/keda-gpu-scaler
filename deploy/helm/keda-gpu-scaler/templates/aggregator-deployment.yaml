@@ -75,10 +75,13 @@ spec:
           {{- if .Values.probes.enabled }}
           {{- if eq .Values.probes.type "grpc" }}
           # The gRPC health status reports NOT_SERVING once the last good fleet
-          # answer is older than `aggregator.staleness`, so KEDA holds position.
+          # answer is older than `aggregator.staleness`, so readiness drops and
+          # KEDA holds position. Liveness only checks that the server is up:
+          # restarting the aggregator cannot bring missing agents back, and a
+          # GPU pool scaled to zero would otherwise put it in a restart loop.
           livenessProbe:
-            grpc:
-              port: {{ .Values.grpc.port }}
+            tcpSocket:
+              port: grpc
             initialDelaySeconds: 10
             periodSeconds: 30
           readinessProbe:
