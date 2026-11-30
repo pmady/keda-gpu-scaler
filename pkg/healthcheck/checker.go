@@ -79,9 +79,9 @@ func (c *Checker) Check() healthpb.HealthCheckResponse_ServingStatus {
 
 	if status != c.lastStatus {
 		if status == healthpb.HealthCheckResponse_NOT_SERVING {
-			c.logger.Warn("NVML health check failed, reporting NOT_SERVING", zap.Error(err))
+			c.logger.Warn("Health check failed, reporting NOT_SERVING", zap.Error(err))
 		} else {
-			c.logger.Info("NVML health check recovered, reporting SERVING")
+			c.logger.Info("Health check recovered, reporting SERVING")
 		}
 	}
 
