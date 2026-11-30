@@ -159,10 +159,17 @@ func main() {
 
 	// Log detected GPUs
 	count, err := metricsCollector.DeviceCount()
-	if err != nil {
+	switch {
+	case err != nil && *role == "aggregator":
+		// The aggregator Deployment starts before the agent DaemonSet pods are
+		// ready, so an unreachable agent set is expected on a fresh install.
+		// Failing here would crash-loop until the agents happen to win the race.
+		logger.Warn("GPU device count unavailable, agents not reachable yet", zap.Error(err))
+	case err != nil:
 		logger.Fatal("Failed to get GPU device count", zap.Error(err))
+	default:
+		logger.Info("GPU devices detected", zap.Int("count", count))
 	}
-	logger.Info("GPU devices detected", zap.Int("count", count))
 
 	allMetrics, err := metricsCollector.CollectAll()
 	if err != nil {
