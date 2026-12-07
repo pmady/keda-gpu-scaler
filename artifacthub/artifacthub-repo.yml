@@ -1,0 +1,10 @@
+# Artifact Hub repository metadata for the KEDA scaler listing.
+# Registered on Artifact Hub as kind "KEDA scalers" with URL
+#   https://github.com/pmady/keda-gpu-scaler/artifacthub
+# After registration, paste the repository ID Artifact Hub shows into
+# repositoryID below to get the Verified Publisher badge.
+# Spec: https://github.com/artifacthub/hub/blob/master/docs/metadata/artifacthub-repo.yml
+# repositoryID: <set after registering>
+owners:
+  - name: Pavan Madduri
+    email: pavan4devops@gmail.com

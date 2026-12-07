@@ -1,0 +1,71 @@
+# Artifact Hub package metadata file
+# https://github.com/artifacthub/hub/blob/master/docs/metadata/artifacthub-pkg.yml
+version: 1.1.0
+name: keda-gpu-scaler
+displayName: KEDA GPU Scaler
+createdAt: 2026-11-30T03:55:57Z
+description: KEDA external scaler that autoscales GPU workloads on NVIDIA NVML metrics read on each node, with no DCGM or Prometheus pipeline required
+category: ai-machine-learning
+license: Apache-2.0
+homeURL: https://github.com/pmady/keda-gpu-scaler
+appVersion: v1.1.0
+containersImages:
+  - name: keda-gpu-scaler
+    image: ghcr.io/pmady/keda-gpu-scaler:v1.1.0
+    platforms:
+      - linux/amd64
+keywords:
+  - keda
+  - autoscaling
+  - gpu
+  - nvidia
+  - nvml
+  - inference
+  - vllm
+  - ai-machine-learning
+links:
+  - name: GitHub
+    url: https://github.com/pmady/keda-gpu-scaler
+  - name: Helm chart (OCI)
+    url: https://github.com/pmady/keda-gpu-scaler/pkgs/container/charts%2Fkeda-gpu-scaler
+  - name: Documentation
+    url: https://github.com/pmady/keda-gpu-scaler/tree/main/docs
+  - name: CNCF blog
+    url: https://www.cncf.io/blog/2026/05/27/gpu-autoscaling-on-kubernetes-with-keda-building-an-external-scaler/
+changes:
+  - kind: changed
+    description: Release v1.1.0
+    links:
+      - name: GitHub release
+        url: https://github.com/pmady/keda-gpu-scaler/releases/tag/v1.1.0
+maintainers:
+  - name: Pavan Madduri
+    email: pavan4devops@gmail.com
+provider:
+  name: Pavan Madduri
+recommendations:
+  - url: https://artifacthub.io/packages/helm/kedacore/keda
+screenshots:
+  - title: Architecture
+    url: https://raw.githubusercontent.com/pmady/keda-gpu-scaler/main/docs/images/architecture.png
+install: |
+  keda-gpu-scaler needs KEDA (v2.10+) and NVIDIA GPU nodes with the NVIDIA
+  container toolkit. Install KEDA first:
+
+  $ helm repo add kedacore https://kedacore.github.io/charts
+  $ helm install keda kedacore/keda --namespace keda --create-namespace
+
+  Then install the scaler DaemonSet from the published OCI chart:
+
+  $ helm install keda-gpu-scaler oci://ghcr.io/pmady/charts/keda-gpu-scaler \
+      --version 1.1.0 --namespace keda
+
+  Point a ScaledObject at it with an external trigger:
+
+  triggers:
+    - type: external
+      metadata:
+        scalerAddress: keda-gpu-scaler.keda.svc.cluster.local:6000
+        profile: vllm-inference
+
+  Full instructions: https://github.com/pmady/keda-gpu-scaler#quick-start
