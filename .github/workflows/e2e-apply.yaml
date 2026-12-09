@@ -111,7 +111,7 @@ jobs:
 
       - name: Set up Infracost (AWS)
         continue-on-error: true
-        uses: infracost/actions/setup@a5783eb98adc93aa7a0049fce0abb06fdd30770a # v5.0.1
+        uses: infracost/actions/setup@57439dfedd082925ec2ea437469312b772518f17 # v5.0.2
         with:
           api-key: ${{ secrets.INFRACOST_API_KEY }}
 
@@ -247,7 +247,7 @@ jobs:
 
       - name: Set up Infracost (Azure)
         continue-on-error: true
-        uses: infracost/actions/setup@a5783eb98adc93aa7a0049fce0abb06fdd30770a # v5.0.1
+        uses: infracost/actions/setup@57439dfedd082925ec2ea437469312b772518f17 # v5.0.2
         with:
           api-key: ${{ secrets.INFRACOST_API_KEY }}
 
@@ -393,7 +393,7 @@ jobs:
 
       - name: Set up Infracost (GCP)
         continue-on-error: true
-        uses: infracost/actions/setup@a5783eb98adc93aa7a0049fce0abb06fdd30770a # v5.0.1
+        uses: infracost/actions/setup@57439dfedd082925ec2ea437469312b772518f17 # v5.0.2
         with:
           api-key: ${{ secrets.INFRACOST_API_KEY }}
 
