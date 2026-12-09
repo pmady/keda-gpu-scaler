@@ -1,0 +1,29 @@
+{{- if .Values.podAttribution.enabled }}
+# Lets the scaler resolve a trigger's podSelector to pod names. Read-only, and
+# limited to pods.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "keda-gpu-scaler.fullname" . }}-pod-reader
+  labels:
+    {{- include "keda-gpu-scaler.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "keda-gpu-scaler.fullname" . }}-pod-reader
+  labels:
+    {{- include "keda-gpu-scaler.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "keda-gpu-scaler.fullname" . }}-pod-reader
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "keda-gpu-scaler.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}

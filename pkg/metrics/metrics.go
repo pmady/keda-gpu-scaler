@@ -111,5 +111,6 @@ func Register(reg prometheus.Registerer) {
 		NVLinkThroughput,
 		ScalerRequestsTotal,
 		ScalerRequestErrors,
+		PodGPU,
 	)
 }

@@ -104,6 +104,11 @@ metrics:
   enabled: true
   # -- Port for the Prometheus metrics HTTP server (passed as `--metrics-port`).
   port: 9090
+  # -- How often the GPU gauges are refreshed in the background (passed as
+  # `--metrics-refresh-interval`), so /metrics stays current even when KEDA
+  # isn't polling, for example when a plain HPA scales through prometheus-adapter.
+  # "0s" disables it.
+  refreshInterval: 15s
 
 probes:
   # -- Enable the pod liveness/readiness probes. When false, no probes are set
@@ -171,6 +176,16 @@ nvmlHostMounts:
   nvidiaUvm: /dev/nvidia-uvm
   # -- Host path to the NVML shared library (`libnvidia-ml.so.1`).
   nvmlLib: /usr/lib/x86_64-linux-gnu/libnvidia-ml.so.1
+
+# Track which pod uses each GPU. Needed for the `podSelector` trigger key and
+# the per-pod Prometheus metrics (keda_gpu_scaler_pod_gpu_*).
+podAttribution:
+  # -- Enable pod attribution. The DaemonSet mounts the kubelet PodResources
+  # socket read-only, and a ClusterRole lets the scaler list pods to resolve
+  # `podSelector`.
+  enabled: false
+  # -- Host directory holding the kubelet PodResources socket (`kubelet.sock`).
+  hostPath: /var/lib/kubelet/pod-resources
 
 # -- DaemonSet update strategy.
 updateStrategy:

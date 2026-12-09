@@ -29,6 +29,9 @@ proto: ## Generate protobuf Go code
 	protoc --go_out=pkg/nodemetrics --go_opt=paths=source_relative \
 		--go-grpc_out=pkg/nodemetrics --go-grpc_opt=paths=source_relative \
 		-Iproto node_metrics.proto
+	protoc --go_out=pkg/podresources/v1 --go_opt=paths=source_relative \
+		--go-grpc_out=pkg/podresources/v1 --go-grpc_opt=paths=source_relative \
+		-Iproto podresources.proto
 
 test: ## Run unit tests (pkg + cmd; e2e is build-tagged out, run via test-e2e)
 	go test -v -race ./...

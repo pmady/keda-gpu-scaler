@@ -46,6 +46,18 @@ message DeviceMetrics {
     bool mig_instance = 15;
     int32 parent_index = 16;
     string mig_profile = 17;
+    // Containers the kubelet assigned this device to, read from the
+    // kubelet PodResources API. Several entries when the GPU is shared.
+    repeated PodRef pods = 18;
+    // True when the agent read the PodResources API for this collection, so
+    // an empty pods list means the device is unassigned rather than unknown.
+    bool pods_attributed = 19;
+}
+
+message PodRef {
+    string namespace = 1;
+    string pod = 2;
+    string container = 3;
 }
 
 message GetDevicesResponse {

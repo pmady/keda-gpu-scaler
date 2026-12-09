@@ -53,6 +53,13 @@ spec:
             - --probe-port=0
             {{- end }}
             - --health-check-interval={{ .Values.healthCheckInterval }}
+            {{- if .Values.metrics.enabled }}
+            - --metrics-refresh-interval={{ .Values.metrics.refreshInterval }}
+            {{- end }}
+            {{- if .Values.podAttribution.enabled }}
+            - --pod-attribution
+            - --pod-resources-socket={{ .Values.podAttribution.hostPath }}/kubelet.sock
+            {{- end }}
           ports:
             - name: grpc
               containerPort: {{ .Values.grpc.port }}
@@ -100,8 +107,9 @@ spec:
           {{- end }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
-          {{- if .Values.nvmlHostMounts.enabled }}
+          {{- if or .Values.nvmlHostMounts.enabled .Values.podAttribution.enabled }}
           volumeMounts:
+            {{- if .Values.nvmlHostMounts.enabled }}
             - name: dev-nvidiactl
               mountPath: {{ .Values.nvmlHostMounts.nvidiactl }}
             - name: dev-nvidia-uvm
@@ -109,9 +117,16 @@ spec:
             - name: nvidia-ml
               mountPath: {{ .Values.nvmlHostMounts.nvmlLib }}
               readOnly: true
+            {{- end }}
+            {{- if .Values.podAttribution.enabled }}
+            - name: pod-resources
+              mountPath: {{ .Values.podAttribution.hostPath }}
+              readOnly: true
+            {{- end }}
           {{- end }}
-      {{- if .Values.nvmlHostMounts.enabled }}
+      {{- if or .Values.nvmlHostMounts.enabled .Values.podAttribution.enabled }}
       volumes:
+        {{- if .Values.nvmlHostMounts.enabled }}
         - name: dev-nvidiactl
           hostPath:
             path: {{ .Values.nvmlHostMounts.nvidiactl }}
@@ -121,6 +136,13 @@ spec:
         - name: nvidia-ml
           hostPath:
             path: {{ .Values.nvmlHostMounts.nvmlLib }}
+        {{- end }}
+        {{- if .Values.podAttribution.enabled }}
+        - name: pod-resources
+          hostPath:
+            path: {{ .Values.podAttribution.hostPath }}
+            type: Directory
+        {{- end }}
       {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:

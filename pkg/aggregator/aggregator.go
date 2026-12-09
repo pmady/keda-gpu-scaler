@@ -310,5 +310,22 @@ func fromProto(d *nodemetrics.DeviceMetrics) gpu.Metrics {
 		IsMIGInstance:      d.GetMigInstance(),
 		ParentIndex:        int(d.GetParentIndex()),
 		MigProfile:         d.GetMigProfile(),
+		// Device naming details stay on the node; the agent has already
+		// matched devices to pods.
+		MinorNumber:    -1,
+		GPUInstanceID:  -1,
+		Pods:           podsFromProto(d.GetPods()),
+		PodsAttributed: d.GetPodsAttributed(),
 	}
+}
+
+func podsFromProto(refs []*nodemetrics.PodRef) []gpu.PodRef {
+	if len(refs) == 0 {
+		return nil
+	}
+	out := make([]gpu.PodRef, len(refs))
+	for i, r := range refs {
+		out[i] = gpu.PodRef{Namespace: r.GetNamespace(), Pod: r.GetPod(), Container: r.GetContainer()}
+	}
+	return out
 }

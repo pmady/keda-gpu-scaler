@@ -108,6 +108,8 @@ func NewMockDevices(count int, utilization uint32) []Metrics {
 			PowerDrawWatts:     100 + 3*utilization,
 			PowerLimitWatts:    400,
 			ParentIndex:        -1,
+			MinorNumber:        i,
+			GPUInstanceID:      -1,
 		})
 	}
 	return devices
