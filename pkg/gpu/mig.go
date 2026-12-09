@@ -77,10 +77,17 @@ func (c *Collector) collectMIGDevice(device nvml.Device, parentIndex, instanceId
 		PCIeRxKBps:         physical.PCIeRxKBps,
 		NVLinkTxMBps:       physical.NVLinkTxMBps,
 		NVLinkRxMBps:       physical.NVLinkRxMBps,
+		// MIG instances have no device node of their own; GKE names them
+		// after the parent's minor number and the GPU instance ID.
+		MinorNumber:   physical.MinorNumber,
+		GPUInstanceID: -1,
 	}
 
 	if uuid, ret := device.GetUUID(); ret == nvml.SUCCESS {
 		m.UUID = uuid
+	}
+	if gi, ret := device.GetGpuInstanceId(); ret == nvml.SUCCESS {
+		m.GPUInstanceID = gi
 	}
 
 	if name, ret := device.GetName(); ret == nvml.SUCCESS {
@@ -105,7 +112,11 @@ func (c *Collector) collectMIGDevice(device nvml.Device, parentIndex, instanceId
 
 // collectPhysicalForMIG reads chip-level metrics shared across all MIG instances.
 func (c *Collector) collectPhysicalForMIG(device nvml.Device, index int) Metrics {
-	m := Metrics{Index: index}
+	m := Metrics{Index: index, MinorNumber: -1, GPUInstanceID: -1}
+
+	if minor, ret := device.GetMinorNumber(); ret == nvml.SUCCESS {
+		m.MinorNumber = minor
+	}
 
 	if temp, ret := device.GetTemperature(nvml.TEMPERATURE_GPU); ret == nvml.SUCCESS {
 		m.TemperatureCelsius = temp

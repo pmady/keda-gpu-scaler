@@ -51,6 +51,18 @@ type Metrics struct {
 	IsMIGInstance bool   // true for MIG compute instances
 	ParentIndex   int    // physical GPU index (-1 if resolved by UUID)
 	MigProfile    string // e.g. "3g.40gb"
+
+	// MinorNumber is the N in /dev/nvidiaN for the physical GPU, or for the
+	// parent GPU on MIG instances. -1 when unknown. GKE's device plugin
+	// names devices after it.
+	MinorNumber int
+	// GPUInstanceID is the MIG GPU instance ID on MIG instances, -1 otherwise.
+	GPUInstanceID int
+
+	// Pods lists the containers the kubelet assigned this device to. It is
+	// only meaningful when PodsAttributed is true; see pkg/podresources.
+	Pods           []PodRef
+	PodsAttributed bool
 }
 
 // Collector wraps NVML to collect GPU metrics.
@@ -201,12 +213,16 @@ func (c *Collector) collectDevice(index int) (Metrics, error) {
 		return Metrics{}, fmt.Errorf("failed to get device handle for index %d: %v", index, nvml.ErrorString(ret))
 	}
 
-	m := Metrics{Index: index}
+	m := Metrics{Index: index, MinorNumber: -1, GPUInstanceID: -1}
 
 	// UUID
 	uuid, ret := device.GetUUID()
 	if ret == nvml.SUCCESS {
 		m.UUID = uuid
+	}
+
+	if minor, minorRet := device.GetMinorNumber(); minorRet == nvml.SUCCESS {
+		m.MinorNumber = minor
 	}
 
 	// Name

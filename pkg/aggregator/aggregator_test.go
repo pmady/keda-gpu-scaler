@@ -34,6 +34,7 @@ import (
 	"github.com/pmady/keda-gpu-scaler/pkg/aggregator"
 	"github.com/pmady/keda-gpu-scaler/pkg/gpu"
 	nodemetrics "github.com/pmady/keda-gpu-scaler/pkg/nodemetrics"
+	"github.com/pmady/keda-gpu-scaler/pkg/podresources"
 )
 
 // fleet is a set of in-process agents, standing in for the DaemonSet pods a
@@ -46,14 +47,23 @@ type fleet struct {
 
 func newFleet(t *testing.T, devicesPerAgent ...int) *fleet {
 	t.Helper()
-
-	f := &fleet{lis: make(map[string]*bufconn.Listener, len(devicesPerAgent))}
+	collectors := make([]gpu.MetricsCollector, len(devicesPerAgent))
 	for i, devices := range devicesPerAgent {
+		collectors[i] = gpu.NewMockCollector(gpu.NewMockDevices(devices, 50))
+	}
+	return newFleetOf(t, collectors...)
+}
+
+// newFleetOf starts one agent per collector.
+func newFleetOf(t *testing.T, collectors ...gpu.MetricsCollector) *fleet {
+	t.Helper()
+
+	f := &fleet{lis: make(map[string]*bufconn.Listener, len(collectors))}
+	for i, collector := range collectors {
 		target := fmt.Sprintf("agent-%d", i)
 		lis := bufconn.Listen(1 << 20)
 
 		server := grpc.NewServer()
-		collector := gpu.NewMockCollector(gpu.NewMockDevices(devices, 50))
 		nodemetrics.RegisterNodeMetricsServer(server, agent.NewServer(collector, target, zap.NewNop()))
 		go func() { _ = server.Serve(lis) }()
 		t.Cleanup(server.Stop)
@@ -198,4 +208,45 @@ func TestCollectByUUIDCrossesNodesAndIndexIsRejected(t *testing.T) {
 
 func fixedResolver(targets ...string) func(context.Context) ([]string, error) {
 	return func(context.Context) ([]string, error) { return targets, nil }
+}
+
+type staticLister []podresources.Allocation
+
+func (l staticLister) List(context.Context) ([]podresources.Allocation, error) { return l, nil }
+
+// Pod attribution done on an agent's node reaches the aggregator intact, and
+// an agent without attribution stays distinguishable from "no pods".
+func TestCollectAllCarriesPodAttribution(t *testing.T) {
+	devices := gpu.NewMockDevices(1, 50)
+	attributed := podresources.Wrap(gpu.NewMockCollector(devices), staticLister{
+		{Namespace: "ml", Pod: "vllm-0", Container: "server", DeviceIDs: []string{devices[0].UUID}},
+	}, zap.NewNop())
+	plain := gpu.NewMockCollector(gpu.NewMockDevices(1, 50))
+
+	f := newFleetOf(t, attributed, plain)
+	clock := time.Now()
+	c := f.collector(&clock, fixedResolver(f.targets...))
+
+	all, err := c.CollectAll()
+	if err != nil {
+		t.Fatalf("CollectAll() error = %v", err)
+	}
+	var withPods, without int
+	for _, d := range all {
+		if d.PodsAttributed {
+			withPods++
+			want := gpu.PodRef{Namespace: "ml", Pod: "vllm-0", Container: "server"}
+			if len(d.Pods) != 1 || d.Pods[0] != want {
+				t.Errorf("attributed device pods = %v, want [%v]", d.Pods, want)
+			}
+		} else {
+			without++
+			if d.Pods != nil {
+				t.Errorf("unattributed device has pods %v", d.Pods)
+			}
+		}
+	}
+	if withPods != 1 || without != 1 {
+		t.Errorf("got %d attributed and %d unattributed devices, want 1 and 1", withPods, without)
+	}
 }

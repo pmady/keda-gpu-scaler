@@ -81,5 +81,18 @@ func toProto(m gpu.Metrics) *nodemetrics.DeviceMetrics {
 		MigInstance:        m.IsMIGInstance,
 		ParentIndex:        int32(m.ParentIndex), //nolint:gosec // GPU indices are small.
 		MigProfile:         m.MigProfile,
+		Pods:               podsToProto(m.Pods),
+		PodsAttributed:     m.PodsAttributed,
 	}
+}
+
+func podsToProto(refs []gpu.PodRef) []*nodemetrics.PodRef {
+	if len(refs) == 0 {
+		return nil
+	}
+	out := make([]*nodemetrics.PodRef, len(refs))
+	for i, r := range refs {
+		out[i] = &nodemetrics.PodRef{Namespace: r.Namespace, Pod: r.Pod, Container: r.Container}
+	}
+	return out
 }

@@ -45,10 +45,20 @@ type GPUExternalScaler struct {
 	tritonClients map[string]*triton.Client // keyed by endpoint URL
 	logger        *zap.Logger
 
+	podLister PodLister // nil unless pod attribution is enabled
+
 	mu        sync.Mutex                     // guards cooldowns
 	cooldowns map[cooldownKey]*cooldownState // keyed by ScaledObject + metric config
 	now       func() time.Time               // for testing; defaults to time.Now
 }
+
+// PodLister resolves a label selector to pod names; see pkg/kube.
+type PodLister interface {
+	PodNames(ctx context.Context, namespace, selector string) (map[string]bool, error)
+}
+
+// SetPodLister turns on the podSelector metadata key.
+func (s *GPUExternalScaler) SetPodLister(l PodLister) { s.podLister = l }
 
 // NewGPUExternalScaler creates a new GPU external scaler server.
 func NewGPUExternalScaler(collector gpu.MetricsCollector, logger *zap.Logger) *GPUExternalScaler {
@@ -63,7 +73,7 @@ func NewGPUExternalScaler(collector gpu.MetricsCollector, logger *zap.Logger) *G
 }
 
 func (s *GPUExternalScaler) IsActive(ctx context.Context, ref *pb.ScaledObjectRef) (*pb.IsActiveResponse, error) {
-	cfg, err := parseMetadata(ref.ScalerMetadata)
+	cfg, err := parseRef(ref)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse scaler metadata: %w", err)
 	}
@@ -78,7 +88,7 @@ func (s *GPUExternalScaler) IsActive(ctx context.Context, ref *pb.ScaledObjectRe
 }
 
 func (s *GPUExternalScaler) StreamIsActive(ref *pb.ScaledObjectRef, stream pb.ExternalScaler_StreamIsActiveServer) error {
-	cfg, err := parseMetadata(ref.ScalerMetadata)
+	cfg, err := parseRef(ref)
 	if err != nil {
 		return fmt.Errorf("failed to parse scaler metadata: %w", err)
 	}
@@ -106,7 +116,7 @@ func (s *GPUExternalScaler) StreamIsActive(ref *pb.ScaledObjectRef, stream pb.Ex
 }
 
 func (s *GPUExternalScaler) GetMetricSpec(ctx context.Context, ref *pb.ScaledObjectRef) (*pb.GetMetricSpecResponse, error) {
-	cfg, err := parseMetadata(ref.ScalerMetadata)
+	cfg, err := parseRef(ref)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse scaler metadata: %w", err)
 	}
@@ -122,7 +132,7 @@ func (s *GPUExternalScaler) GetMetricSpec(ctx context.Context, ref *pb.ScaledObj
 }
 
 func (s *GPUExternalScaler) GetMetrics(ctx context.Context, req *pb.GetMetricsRequest) (*pb.GetMetricsResponse, error) {
-	cfg, err := parseMetadata(req.ScaledObjectRef.ScalerMetadata)
+	cfg, err := parseRef(req.ScaledObjectRef)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse scaler metadata: %w", err)
 	}
@@ -159,6 +169,7 @@ type cooldownKey struct {
 	gpuIndex       int
 	vllmEndpoint   string
 	tritonEndpoint string
+	podSelector    string
 }
 
 func newCooldownKey(ref *pb.ScaledObjectRef, cfg scalerConfig) cooldownKey {
@@ -171,6 +182,7 @@ func newCooldownKey(ref *pb.ScaledObjectRef, cfg scalerConfig) cooldownKey {
 		gpuIndex:       cfg.gpuIndex,
 		vllmEndpoint:   cfg.vllmEndpoint,
 		tritonEndpoint: cfg.tritonEndpoint,
+		podSelector:    cfg.podSelector,
 	}
 }
 
@@ -178,9 +190,9 @@ func newCooldownKey(ref *pb.ScaledObjectRef, cfg scalerConfig) cooldownKey {
 // every trigger, so the rest of the config is what distinguishes two triggers on
 // the same ScaledObject.
 func (k cooldownKey) String() string {
-	return fmt.Sprintf("%s/%s[%s %s %s gpu=%d vllm=%s triton=%s]",
+	return fmt.Sprintf("%s/%s[%s %s %s gpu=%d pods=%s vllm=%s triton=%s]",
 		k.namespace, k.name, k.metricName, k.metricType, k.aggregation,
-		k.gpuIndex, k.vllmEndpoint, k.tritonEndpoint)
+		k.gpuIndex, k.podSelector, k.vllmEndpoint, k.tritonEndpoint)
 }
 
 // cooldownState tracks the most recently reported value for one metric series,
@@ -201,6 +213,24 @@ type scalerConfig struct {
 	cooldownSeconds     int    // suppress repeated scale-downs for this many seconds
 	vllmEndpoint        string // e.g. "http://vllm-svc:8000/metrics"
 	tritonEndpoint      string // e.g. "http://triton-svc:8002/metrics"
+	// podSelector limits the GPUs to those used by pods matching this label
+	// selector in the ScaledObject's namespace.
+	podSelector string
+	namespace   string // the ScaledObject's namespace
+}
+
+// parseRef parses a ScaledObject's metadata and records its namespace, which
+// podSelector is scoped to.
+func parseRef(ref *pb.ScaledObjectRef) (scalerConfig, error) {
+	cfg, err := parseMetadata(ref.GetScalerMetadata())
+	if err != nil {
+		return cfg, err
+	}
+	cfg.namespace = ref.GetNamespace()
+	if cfg.podSelector != "" && cfg.namespace == "" {
+		return cfg, fmt.Errorf("podSelector needs the ScaledObject's namespace, and KEDA sent none")
+	}
+	return cfg, nil
 }
 
 func parseMetadata(metadata map[string]string) (scalerConfig, error) {
@@ -307,6 +337,12 @@ func parseMetadata(metadata map[string]string) (scalerConfig, error) {
 	if v, ok := metadata["tritonEndpoint"]; ok {
 		cfg.tritonEndpoint = v
 	}
+	if v, ok := metadata["podSelector"]; ok {
+		cfg.podSelector = strings.TrimSpace(v)
+		if cfg.podSelector == "" {
+			return cfg, fmt.Errorf("podSelector is empty: set a label selector such as app=vllm, or remove the key")
+		}
+	}
 
 	// vLLM metrics require the endpoint to be set.
 	if profiles.IsVLLMMetric(cfg.metricType) && cfg.vllmEndpoint == "" {
@@ -315,6 +351,15 @@ func parseMetadata(metadata map[string]string) (scalerConfig, error) {
 	// Triton engine metrics require the endpoint to be set.
 	if profiles.IsTritonMetric(cfg.metricType) && cfg.tritonEndpoint == "" {
 		return cfg, fmt.Errorf("metricType %q requires tritonEndpoint to be set", cfg.metricType)
+	}
+
+	if cfg.podSelector != "" {
+		if cfg.gpuIndex >= 0 {
+			return cfg, fmt.Errorf("podSelector and gpuIndex can't be used together: podSelector already picks the GPUs")
+		}
+		if profiles.IsVLLMMetric(cfg.metricType) || profiles.IsTritonMetric(cfg.metricType) {
+			return cfg, fmt.Errorf("podSelector applies to GPU metrics, not to metricType %q", cfg.metricType)
+		}
 	}
 
 	if cfg.vllmEndpoint != "" {
@@ -428,6 +473,20 @@ func (s *GPUExternalScaler) getMetricValue(cfg scalerConfig) (float64, error) {
 		return 0, fmt.Errorf("no GPU devices found")
 	}
 
+	if cfg.podSelector != "" {
+		allMetrics, err = s.selectPodGPUs(allMetrics, cfg)
+		if err != nil {
+			return 0, err
+		}
+		if len(allMetrics) == 0 {
+			// None of the selected pods holds a GPU right now, e.g. all
+			// replicas are pending or scaled to zero.
+			s.logger.Debug("no GPUs in use by the selected pods",
+				zap.String("namespace", cfg.namespace), zap.String("podSelector", cfg.podSelector))
+			return 0, nil
+		}
+	}
+
 	values := make([]float64, len(allMetrics))
 	for i, m := range allMetrics {
 		values[i] = extractMetric(m, cfg.metricType)
@@ -435,6 +494,41 @@ func (s *GPUExternalScaler) getMetricValue(cfg scalerConfig) (float64, error) {
 	}
 
 	return aggregate(values, cfg.aggregation), nil
+}
+
+// selectPodGPUs keeps the GPUs assigned to pods in cfg.namespace that match
+// cfg.podSelector. It refuses to answer when any GPU's pod assignment is
+// unknown, since scaling on a partial view would be wrong without saying so.
+func (s *GPUExternalScaler) selectPodGPUs(all []gpu.Metrics, cfg scalerConfig) ([]gpu.Metrics, error) {
+	if s.podLister == nil {
+		return nil, fmt.Errorf("podSelector needs pod lookups, which are off: enable podAttribution in the Helm chart (--pod-attribution)")
+	}
+	unknown := 0
+	for _, m := range all {
+		if !m.PodsAttributed {
+			unknown++
+		}
+	}
+	if unknown > 0 {
+		return nil, fmt.Errorf("podSelector needs to know which pod uses each GPU, but %d of %d GPUs have no pod data: "+
+			"check that pod attribution is enabled and the scaler can read the kubelet pod-resources socket", unknown, len(all))
+	}
+
+	names, err := s.podLister.PodNames(context.Background(), cfg.namespace, cfg.podSelector)
+	if err != nil {
+		return nil, fmt.Errorf("resolve podSelector: %w", err)
+	}
+
+	var selected []gpu.Metrics
+	for _, m := range all {
+		for _, p := range m.Pods {
+			if p.Namespace == cfg.namespace && names[p.Pod] {
+				selected = append(selected, m)
+				break
+			}
+		}
+	}
+	return selected, nil
 }
 
 // logMetric emits a per-GPU debug log line that includes the GPU name, so that

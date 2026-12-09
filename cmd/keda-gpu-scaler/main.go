@@ -25,6 +25,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -41,8 +42,10 @@ import (
 	pb "github.com/pmady/keda-gpu-scaler/pkg/externalscaler"
 	"github.com/pmady/keda-gpu-scaler/pkg/gpu"
 	"github.com/pmady/keda-gpu-scaler/pkg/healthcheck"
+	"github.com/pmady/keda-gpu-scaler/pkg/kube"
 	"github.com/pmady/keda-gpu-scaler/pkg/metrics"
 	nodemetrics "github.com/pmady/keda-gpu-scaler/pkg/nodemetrics"
+	"github.com/pmady/keda-gpu-scaler/pkg/podresources"
 	"github.com/pmady/keda-gpu-scaler/pkg/probes"
 	"github.com/pmady/keda-gpu-scaler/pkg/scaler"
 	"github.com/pmady/keda-gpu-scaler/pkg/version"
@@ -62,6 +65,9 @@ var (
 	agentStaleness      = flag.Duration("agent-staleness", aggregator.DefaultStaleness, "How long the last good fleet answer is served when no agent answers (0 disables)")
 	mockGPUs            = flag.Int("mock-gpus", 0, "Serve this many synthetic GPUs instead of reading NVML (0 disables; for clusters without GPU hardware)")
 	mockGPUUtilization  = flag.Int("mock-gpu-utilization", 50, "GPU utilization percentage reported by synthetic GPUs when --mock-gpus is set")
+	podAttribution      = flag.Bool("pod-attribution", false, "Track which pod uses each GPU, for the podSelector trigger key and the per-pod Prometheus metrics. Agents and combined mode read the kubelet pod-resources socket; the aggregator and combined mode look pods up in the API server")
+	podResourcesSocket  = flag.String("pod-resources-socket", podresources.DefaultSocket, "Kubelet PodResources API socket, read with --pod-attribution")
+	metricsRefresh      = flag.Duration("metrics-refresh-interval", 15*time.Second, "How often to refresh the Prometheus GPU metrics in the background, so /metrics stays current without KEDA polling (0 disables; not used with --role=aggregator)")
 )
 
 func main() {
@@ -113,6 +119,14 @@ func main() {
 	switch *role {
 	case "combined", "agent":
 		metricsCollector = newLocalCollector(logger)
+		if *podAttribution {
+			lister, err := podresources.NewKubeletLister(*podResourcesSocket)
+			if err != nil {
+				logger.Fatal("Failed to set up pod attribution", zap.Error(err))
+			}
+			logger.Info("Tracking which pod uses each GPU", zap.String("socket", *podResourcesSocket))
+			metricsCollector = podresources.Wrap(metricsCollector, lister, logger)
+		}
 	case "aggregator":
 		if *agentService == "" {
 			logger.Fatal("--agent-service is required when --role=aggregator")
@@ -153,6 +167,12 @@ func main() {
 				logger.Fatal("Metrics server failed", zap.Error(listenErr))
 			}
 		}()
+		// Without KEDA nothing else triggers a collection, so refresh the
+		// gauges on a timer. The aggregator skips this: each agent refreshes
+		// its own node.
+		if *metricsRefresh > 0 && *role != "aggregator" {
+			go refreshMetrics(metricsCollector, *metricsRefresh, logger)
+		}
 	} else {
 		logger.Info("Prometheus metrics disabled (metrics-port=0)")
 	}
@@ -209,6 +229,13 @@ func main() {
 		nodemetrics.RegisterNodeMetricsServer(grpcServer, agent.NewServer(metricsCollector, envCtx.NodeName, logger))
 	} else {
 		gpuScaler := scaler.NewGPUExternalScaler(metricsCollector, logger)
+		if *podAttribution {
+			podLister, err := kube.NewInClusterPodLister()
+			if err != nil {
+				logger.Fatal("--pod-attribution needs API server access to resolve podSelector", zap.Error(err))
+			}
+			gpuScaler.SetPodLister(podLister)
+		}
 		pb.RegisterExternalScalerServer(grpcServer, gpuScaler)
 	}
 
@@ -241,6 +268,20 @@ func main() {
 	logger.Info("gRPC server listening", zap.String("address", lis.Addr().String()))
 	if err := grpcServer.Serve(lis); err != nil {
 		logger.Fatal("gRPC server failed", zap.Error(err))
+	}
+}
+
+// refreshMetrics collects every interval so the Prometheus gauges track the
+// GPUs even when no KEDA poll arrives. Errors are already counted by the
+// instrumented collector.
+func refreshMetrics(c gpu.MetricsCollector, interval time.Duration, logger *zap.Logger) {
+	logger.Info("Refreshing Prometheus GPU metrics in the background", zap.Duration("interval", interval))
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for range ticker.C {
+		if _, err := c.CollectAll(); err != nil {
+			logger.Debug("Background metrics refresh failed", zap.Error(err))
+		}
 	}
 }
 

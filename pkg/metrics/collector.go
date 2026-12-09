@@ -48,6 +48,7 @@ func (ic *InstrumentedCollector) CollectAll() ([]gpu.Metrics, error) {
 	for _, m := range all {
 		recordGauges(m)
 	}
+	PodGPU.update(all)
 	return all, nil
 }
 

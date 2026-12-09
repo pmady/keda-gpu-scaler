@@ -13,6 +13,7 @@ Everything goes in the ScaledObject trigger `metadata`. No config files or extra
 | `targetMemoryUtilization` | Shorthand for VRAM utilization target | (none) |
 | `activationThreshold` | Value below which scale-to-zero activates | `0` |
 | `gpuIndex` | Specific GPU index to monitor. Must be `-1` (all GPUs) or `>= 0`; other negative values are rejected | `-1` (all GPUs) |
+| `podSelector` | Only use GPUs held by pods matching this label selector, in the ScaledObject's namespace, e.g. `app=vllm`. Needs pod attribution; see [Per-workload scaling](#per-workload-scaling-podselector) | (none: all GPUs) |
 | `aggregation` | Multi-GPU aggregation: `max`, `min`, `avg`, `sum`, `p95`, `p99` | `max` |
 | `pollIntervalSeconds` | Metric polling interval | `10` |
 | `vllmEndpoint` | vLLM engine metrics URL, e.g. `http://vllm-svc:8000/metrics`. Required when `metricType` is `vllm_queue_depth` or `vllm_kv_cache_usage` | (none) |
@@ -226,6 +227,60 @@ On multi-GPU nodes, `aggregation` controls how per-GPU values are reduced to one
 - **sum** — total utilization. Useful for capacity-based decisions.
 - **p95** / **p99** — percentile of per-GPU values (nearest-rank: values are sorted and the element at the percentile's rank is used). On nodes with several GPUs, a single hot GPU can dominate `max` and trigger unnecessary scaling; percentile aggregation lets you ignore that kind of outlier while still reacting to broad load. With few GPUs (roughly 8 or fewer), `p95`/`p99` will often equal `max`, since there aren't enough samples to leave an outlier out of the selected rank.
 
+## Per-workload scaling (podSelector)
+
+By default a trigger sees every GPU on the node it queries (or, in split mode,
+every GPU in the cluster). When several GPU workloads share nodes, each one
+then scales on the others' load too. `podSelector` limits the trigger to the
+GPUs held by the workload's own pods:
+
+```yaml
+triggers:
+  - type: external
+    metadata:
+      scalerAddress: "keda-gpu-scaler.keda.svc.cluster.local:6000"
+      metricType: "gpu_utilization"
+      targetValue: "80"
+      aggregation: "avg"
+      podSelector: "app=vllm"   # pods in the ScaledObject's namespace
+```
+
+Enable it in the chart with `podAttribution.enabled=true`. That does two things:
+
+- Each DaemonSet pod reads the kubelet [PodResources API](https://kubernetes.io/docs/concepts/extend-kubernetes/compute-storage-net/device-plugins/#monitoring-device-plugin-resources)
+  socket (mounted read-only from `/var/lib/kubelet/pod-resources`) to learn
+  which container holds each GPU.
+- A ClusterRole lets the scaler list pods, to turn the label selector into pod
+  names.
+
+How it behaves:
+
+- The selector uses Kubernetes label selector syntax (`app=vllm`,
+  `app in (vllm,tgi),tier=gpu`) and is scoped to the ScaledObject's namespace.
+- When none of the selected pods holds a GPU (all pending, or scaled to zero),
+  the metric is `0`.
+- If any GPU's pod assignment can't be read (attribution off, or the socket
+  unreadable on a node), the trigger returns an error instead of scaling on a
+  partial view.
+- It can't be combined with `gpuIndex`, and it applies to GPU metrics only, not
+  to the vLLM or Triton engine metrics, which already come from one endpoint.
+- **Use split mode on clusters with more than one GPU node.** In the default
+  combined mode KEDA reaches one scaler pod through the Service, which sees
+  only its own node's GPUs. If the workload's pods run elsewhere, that node
+  reports `0`. In split mode (`aggregator.enabled=true`) agents attach pod data
+  to each GPU and the aggregator filters the whole fleet.
+
+Supported device plugins:
+
+| Device plugin | Device IDs it reports | Covered |
+|---------------|-----------------------|---------|
+| NVIDIA k8s-device-plugin / GPU Operator | GPU or MIG UUID, `<uuid>::<n>` with time-slicing or MPS | Yes |
+| GKE's built-in NVIDIA plugin | `nvidia<minor>`, `nvidia<minor>/vgpu<n>` with time-sharing, `nvidia<minor>/gi<id>` for MIG | Yes |
+| GPUs allocated through DRA (ResourceClaims) | not reported as device plugin devices | No |
+
+On a shared GPU (time-slicing, MPS, GKE time-sharing), NVML reports the whole
+GPU, so every pod on it sees the same utilization.
+
 ## Cluster-Wide Aggregation (split mode)
 
 By default one process does both jobs: it reads the local GPUs and answers KEDA, so a ClusterIP Service in front of the DaemonSet means KEDA talks to one random node and sees only that node's GPUs.
@@ -288,6 +343,9 @@ These flags configure the scaler binary itself (passed via `args` in the DaemonS
 | `--agent-port` | gRPC port the agents listen on | `6000` |
 | `--agent-timeout` | How long one agent call may take before it drops out of the cycle | `2s` |
 | `--agent-staleness` | How long the last good fleet answer is served when no agent answers (0 disables) | `30s` |
+| `--pod-attribution` | Track which pod uses each GPU, for `podSelector` and the per-pod metrics. Agents and combined mode read the kubelet socket; the aggregator and combined mode list pods in the API server | `false` |
+| `--pod-resources-socket` | Kubelet PodResources socket read with `--pod-attribution` | `/var/lib/kubelet/pod-resources/kubelet.sock` |
+| `--metrics-refresh-interval` | How often the Prometheus GPU gauges refresh in the background, so `/metrics` stays current without KEDA polling (0 disables; not used by the aggregator) | `15s` |
 
 ### Helm Values
 
@@ -298,6 +356,11 @@ grpc:
 metrics:
   enabled: true    # set to false to disable Prometheus endpoint
   port: 9090
+  refreshInterval: 15s
+
+podAttribution:
+  enabled: false   # true for podSelector and the per-pod metrics
+  hostPath: /var/lib/kubelet/pod-resources
 
 probes:
   enabled: true
@@ -328,6 +391,66 @@ When `--metrics-port` is non-zero, an HTTP server exposes `/metrics` in Promethe
 | `keda_gpu_scaler_collection_duration_seconds` | Histogram | — | NVML collection latency |
 | `keda_gpu_scaler_scaler_requests_total` | Counter | `method` | gRPC requests by method |
 | `keda_gpu_scaler_scaler_request_errors_total` | Counter | `method` | gRPC errors by method |
+| `keda_gpu_scaler_pod_gpu_utilization_percent` | Gauge | `namespace`, `pod`, `container`, `gpu_index`, `gpu_uuid` | Utilization of a GPU held by this pod (needs pod attribution) |
+| `keda_gpu_scaler_pod_gpu_memory_used_bytes` | Gauge | `namespace`, `pod`, `container`, `gpu_index`, `gpu_uuid` | Memory in use on a GPU held by this pod (needs pod attribution) |
+
+The GPU gauges refresh every `--metrics-refresh-interval` (default `15s`), so
+`/metrics` stays current even when KEDA isn't polling.
+
+### Scaling without KEDA
+
+With `podAttribution.enabled=true`, the per-pod metrics carry the `namespace`
+and `pod` labels that [prometheus-adapter](https://github.com/kubernetes-sigs/prometheus-adapter)
+uses to serve them as pod metrics, so a plain HorizontalPodAutoscaler can scale
+on GPU utilization with no KEDA installed. Install the chart, have Prometheus
+scrape the metrics port, then add an adapter rule:
+
+```yaml
+rules:
+  - seriesQuery: 'keda_gpu_scaler_pod_gpu_utilization_percent{namespace!="",pod!=""}'
+    resources:
+      overrides:
+        namespace: {resource: "namespace"}
+        pod: {resource: "pod"}
+    name:
+      matches: "^keda_gpu_scaler_pod_gpu_utilization_percent$"
+      as: "gpu_utilization_percent"
+    # A pod with several GPUs reports its busiest one.
+    metricsQuery: 'max by (<<.GroupBy>>) (<<.Series>>{<<.LabelMatchers>>})'
+```
+
+and point the HPA at it:
+
+```yaml
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: vllm
+  namespace: ml
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: vllm
+  minReplicas: 1
+  maxReplicas: 4
+  metrics:
+    - type: Pods
+      pods:
+        metric:
+          name: gpu_utilization_percent
+        target:
+          type: AverageValue
+          averageValue: "80"
+```
+
+The scrape must keep the metric's own `namespace` and `pod` labels rather than
+the scaler pod's. With a ServiceMonitor set `honorLabels: true`; in a plain
+scrape config set `honor_labels: true`. Without it Prometheus renames them to
+`exported_namespace` and `exported_pod`.
+
+KEDA still adds things a plain HPA doesn't have: scale to zero, the cooldown
+window, the engine metrics and the profiles.
 
 ## Kubernetes Probes
 

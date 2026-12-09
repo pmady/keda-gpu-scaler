@@ -45,6 +45,11 @@ spec:
             - --port={{ .Values.grpc.port }}
             - --log-level={{ .Values.logLevel }}
             - --health-check-interval={{ .Values.healthCheckInterval }}
+            {{- if .Values.podAttribution.enabled }}
+            # Resolves podSelector against the API server; the agents read the
+            # kubelet socket on each node.
+            - --pod-attribution
+            {{- end }}
             {{- if .Values.metrics.enabled }}
             - --metrics-port={{ .Values.metrics.port }}
             {{- else }}

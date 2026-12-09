@@ -88,3 +88,26 @@ func (failingCollector) CollectByUUID(string) (gpu.Metrics, error) {
 func (failingCollector) DeviceCount() (int, error) { return 0, errors.New("nvml down") }
 func (failingCollector) DriverVersion() string     { return "" }
 func (failingCollector) Close() error              { return nil }
+
+func TestGetDevicesCarriesPodAttribution(t *testing.T) {
+	devices := gpu.NewMockDevices(2, 50)
+	devices[0].PodsAttributed = true
+	devices[1].PodsAttributed = true
+	devices[1].Pods = []gpu.PodRef{{Namespace: "ml", Pod: "vllm-0", Container: "server"}}
+	server := NewServer(gpu.NewMockCollector(devices), "gpu-node-a", zap.NewNop())
+
+	resp, err := server.GetDevices(context.Background(), &nodemetrics.GetDevicesRequest{})
+	if err != nil {
+		t.Fatalf("GetDevices() error = %v", err)
+	}
+	d0, d1 := resp.GetDevices()[0], resp.GetDevices()[1]
+	if !d0.GetPodsAttributed() || len(d0.GetPods()) != 0 {
+		t.Errorf("device 0 = attributed %v pods %v, want attributed with no pods", d0.GetPodsAttributed(), d0.GetPods())
+	}
+	if !d1.GetPodsAttributed() || len(d1.GetPods()) != 1 {
+		t.Fatalf("device 1 = attributed %v pods %v, want one pod", d1.GetPodsAttributed(), d1.GetPods())
+	}
+	if p := d1.GetPods()[0]; p.GetNamespace() != "ml" || p.GetPod() != "vllm-0" || p.GetContainer() != "server" {
+		t.Errorf("device 1 pod = %v, want ml/vllm-0/server", p)
+	}
+}

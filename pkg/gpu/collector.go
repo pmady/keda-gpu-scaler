@@ -27,3 +27,10 @@ type MetricsCollector interface {
 	DriverVersion() string
 	Close() error
 }
+
+// PodRef identifies a container the kubelet assigned a GPU to.
+type PodRef struct {
+	Namespace string
+	Pod       string
+	Container string
+}

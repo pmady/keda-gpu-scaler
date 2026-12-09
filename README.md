@@ -188,6 +188,7 @@ triggers:
       targetValue: "85"
       activationThreshold: "10"
       gpuIndex: "0"              # specific GPU index, or omit for all
+      # podSelector: "app=vllm"  # or: only GPUs held by these pods (needs podAttribution)
       aggregation: "max"         # max, min, avg, sum, p95, p99 across GPUs
       cooldownSeconds: "120"    # suppress repeat scale-downs; 0 disables
 ```
@@ -207,6 +208,7 @@ See `deploy/examples/` for ready-to-use ScaledObject manifests.
 | `targetMemoryUtilization` | Shorthand for VRAM utilization target | (none) |
 | `activationThreshold` | Value below which scale-to-zero activates | `0` |
 | `gpuIndex` | Specific GPU index to monitor. Must be `-1` (all GPUs) or `>= 0`; other negative values are rejected | `-1` (all GPUs) |
+| `podSelector` | Only use GPUs held by pods matching this label selector in the ScaledObject's namespace, e.g. `app=vllm`. Needs `podAttribution.enabled=true` in the chart; see [per-workload scaling](docs/configuration.md#per-workload-scaling-podselector) | (none: all GPUs) |
 | `aggregation` | Multi-GPU aggregation: `max`, `min`, `avg`, `sum`, `p95`, `p99` | `max` |
 | `pollIntervalSeconds` | Metric polling interval | `10` |
 | `cooldownSeconds` | Suppress repeat scale-downs for this many seconds after a scale-down. Scale-up is never delayed. `0` disables | `60` |

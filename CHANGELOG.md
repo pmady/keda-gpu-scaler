@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **Per-workload scaling with `podSelector`** ([#142](https://github.com/pmady/keda-gpu-scaler/issues/142)). A trigger can now scale on only the GPUs its own pods hold, e.g. `podSelector: "app=vllm"`, scoped to the ScaledObject's namespace. Before this, every trigger saw every GPU on the node (or the cluster in split mode), so workloads sharing nodes scaled on each other's load. The DaemonSet reads which container holds each GPU from the kubelet PodResources API, and the scaler resolves the selector through the API server. Device IDs from the NVIDIA device plugin and GPU Operator (including time-slicing, MPS and MIG) and from GKE's built-in plugin (including time-sharing and MIG) are matched. On clusters with more than one GPU node, use split mode so the trigger sees every node's GPUs. Enable with `podAttribution.enabled=true` in the chart (`--pod-attribution`), which adds a read-only hostPath mount and a ClusterRole that can list pods.
+- **Per-pod Prometheus metrics** `keda_gpu_scaler_pod_gpu_utilization_percent` and `keda_gpu_scaler_pod_gpu_memory_used_bytes`, labeled with `namespace`, `pod` and `container` when pod attribution is on. prometheus-adapter can serve them to a plain HorizontalPodAutoscaler, so per-workload GPU scaling also works on clusters without KEDA. See [Scaling without KEDA](docs/configuration.md#scaling-without-keda).
+- `--metrics-refresh-interval` (default `15s`, Helm `metrics.refreshInterval`) refreshes the Prometheus GPU gauges in the background. They used to update only when KEDA polled, so without KEDA they stayed at their startup values.
+
 ## [v1.1.0] - 2026-11-30
 
 ### Added
