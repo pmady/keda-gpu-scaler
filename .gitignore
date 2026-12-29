@@ -16,3 +16,6 @@ dev/
 
 # duplicate of keda-gpu-scaler-arxiv.pdf, built locally
 paper/arxiv/main.pdf
+
+# real-GPU benchmark output (copy off the machine; publish curated results only)
+bench-results/

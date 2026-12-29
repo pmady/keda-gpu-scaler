@@ -2,6 +2,12 @@
 
 Performance characteristics of keda-gpu-scaler.
 
+> The per-call timings and memory figures below are engineering estimates, not
+> measurements on named hardware. [bench/real-gpu](bench/real-gpu/) is the kit
+> that measures them, plus end-to-end scale-out against a Prometheus baseline,
+> on a real GPU. This page will be updated with those results and the hardware
+> they were taken on.
+
 ## Metric Latency
 
 Time from GPU state change to KEDA receiving the updated metric.
