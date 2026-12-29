@@ -19,3 +19,4 @@ paper/arxiv/main.pdf
 
 # real-GPU benchmark output (copy off the machine; publish curated results only)
 bench-results/
+__pycache__/
