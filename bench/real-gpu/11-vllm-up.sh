@@ -33,6 +33,10 @@ spec:
       labels: {app: vllm}
       annotations: {prometheus.io/scrape: "true", prometheus.io/port: "8000", prometheus.io/path: /metrics}
     spec:
+      # The Service is named "vllm", so Kubernetes would inject VLLM_PORT=tcp://...
+      # and friends; vLLM reads VLLM_PORT as its own integer setting and the
+      # engine core dies in enable_envs_cache(). Keep service links off.
+      enableServiceLinks: false
       runtimeClassName: nvidia
       terminationGracePeriodSeconds: 5
       containers:
