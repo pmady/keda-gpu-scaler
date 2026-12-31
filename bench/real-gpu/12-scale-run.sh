@@ -47,11 +47,13 @@ case "$MODE" in
       metricType: gpu_utilization
       targetValue: \"$UTIL_TARGET\"
       activationThreshold: \"5\"" ;;
+  # dcgm-exporter 4.x renamed the percent gauge DCGM_FI_DEV_GPU_UTIL to the
+  # 0..1 gauge DCGM_FI_DEV_GPU_UTIL_RATIO; accept either.
   dcgm-util)  signal=util target=$UTIL_TARGET trigger="
   - type: prometheus
     metadata:
       serverAddress: \"$PROM\"
-      query: avg(DCGM_FI_DEV_GPU_UTIL)
+      query: avg(DCGM_FI_DEV_GPU_UTIL) or (avg(DCGM_FI_DEV_GPU_UTIL_RATIO) * 100)
       threshold: \"$UTIL_TARGET\"
       activationThreshold: \"5\"" ;;
   *) die "unknown mode $MODE" ;;
