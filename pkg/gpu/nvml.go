@@ -58,6 +58,7 @@ type Collector struct {
 	logger        *zap.Logger
 	mu            sync.Mutex
 	driverVersion string
+	pcie          *pcieSampler
 }
 
 // NewCollector creates a new GPU metrics collector.
@@ -80,7 +81,10 @@ func NewCollector(logger *zap.Logger) (*Collector, error) {
 		logger.Info("NVIDIA driver detected", zap.String("driver_version", driverVersion))
 	}
 
-	return &Collector{logger: logger, driverVersion: driverVersion}, nil
+	c := &Collector{logger: logger, driverVersion: driverVersion}
+	c.pcie = newPCIeSampler(logger, DefaultPCIeSampleInterval)
+	c.pcie.start()
+	return c, nil
 }
 
 // DriverVersion returns the NVIDIA driver version reported by NVML at startup,
@@ -91,6 +95,9 @@ func (c *Collector) DriverVersion() string {
 
 // Close shuts down the NVML library.
 func (c *Collector) Close() error {
+	if c.pcie != nil {
+		c.pcie.close()
+	}
 	ret := nvml.Shutdown()
 	if ret != nvml.SUCCESS {
 		return fmt.Errorf("failed to shutdown NVML: %v", nvml.ErrorString(ret))
@@ -245,12 +252,13 @@ func (c *Collector) collectDevice(index int) (Metrics, error) {
 		m.PowerLimitWatts = powerLimit / 1000
 	}
 
-	// PCIe throughput
-	if tx, ret := device.GetPcieThroughput(nvml.PCIE_UTIL_TX_BYTES); ret == nvml.SUCCESS {
-		m.PCIeTxKBps = tx
-	}
-	if rx, ret := device.GetPcieThroughput(nvml.PCIE_UTIL_RX_BYTES); ret == nvml.SUCCESS {
-		m.PCIeRxKBps = rx
+	// PCIe throughput comes from the background sampler (see pcie.go): the
+	// NVML call blocks ~20 ms per direction, too slow for the request path.
+	if m.UUID != "" {
+		if smp, ok := c.pcie.get(m.UUID); ok {
+			m.PCIeTxKBps = smp.txKBps
+			m.PCIeRxKBps = smp.rxKBps
+		}
 	}
 
 	// NVLink throughput

@@ -116,12 +116,7 @@ func (c *Collector) collectPhysicalForMIG(device nvml.Device, index int) Metrics
 	if limit, ret := device.GetPowerManagementLimit(); ret == nvml.SUCCESS {
 		m.PowerLimitWatts = limit / 1000
 	}
-	if tx, ret := device.GetPcieThroughput(nvml.PCIE_UTIL_TX_BYTES); ret == nvml.SUCCESS {
-		m.PCIeTxKBps = tx
-	}
-	if rx, ret := device.GetPcieThroughput(nvml.PCIE_UTIL_RX_BYTES); ret == nvml.SUCCESS {
-		m.PCIeRxKBps = rx
-	}
+	c.fillPCIe(device, &m)
 
 	var txKBps, rxKBps uint64
 	for link := 0; link < maxNVLinks; link++ {
