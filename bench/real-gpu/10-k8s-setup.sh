@@ -25,11 +25,12 @@ if ! command -v k3s >/dev/null 2>&1 && ! kubectl get nodes >/dev/null 2>&1; then
     || die "k3s did not register the NVIDIA runtime; is nvidia-container-toolkit installed?"
   k3s --version | head -1 > "$RESULTS/k3s_version.txt"
 fi
-if ! kubectl get nodes >/dev/null 2>&1; then
-  [ -r /etc/rancher/k3s/k3s.yaml ] || sudo chmod 644 /etc/rancher/k3s/k3s.yaml
+# helm (unlike the k3s kubectl symlink) only reads ~/.kube/config, so always
+# write it from the k3s kubeconfig when it is missing.
+if [ ! -s ~/.kube/config ] && sudo test -r /etc/rancher/k3s/k3s.yaml; then
   mkdir -p ~/.kube && sudo cat /etc/rancher/k3s/k3s.yaml > ~/.kube/config && chmod 600 ~/.kube/config
-  export KUBECONFIG=~/.kube/config
 fi
+export KUBECONFIG=~/.kube/config
 kubectl get nodes -o wide
 NODE="$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')"
 
