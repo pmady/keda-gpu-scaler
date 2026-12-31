@@ -14,6 +14,17 @@ PROM_SCRAPE="${PROM_SCRAPE:-15s}"
 VLLM_IMAGE="${VLLM_IMAGE:-docker.io/vllm/vllm-openai:latest}"
 
 # ---- 1. cluster access -------------------------------------------------------
+# A plain GPU server (driver + NVIDIA container toolkit, no Kubernetes) gets a
+# single-node k3s here. k3s finds the NVIDIA runtime on start and registers
+# the "nvidia" containerd handler that the RuntimeClass below points at.
+if ! command -v k3s >/dev/null 2>&1 && ! kubectl get nodes >/dev/null 2>&1; then
+  log "no Kubernetes found: installing single-node k3s"
+  curl -sfL https://get.k3s.io | sudo INSTALL_K3S_EXEC="--write-kubeconfig-mode 644" sh -
+  for _ in $(seq 1 60); do sudo k3s kubectl get nodes 2>/dev/null | grep -q ' Ready' && break; sleep 5; done
+  sudo grep -rqs 'nvidia' /var/lib/rancher/k3s/agent/etc/containerd/ \
+    || die "k3s did not register the NVIDIA runtime; is nvidia-container-toolkit installed?"
+  k3s --version | head -1 > "$RESULTS/k3s_version.txt"
+fi
 if ! kubectl get nodes >/dev/null 2>&1; then
   [ -r /etc/rancher/k3s/k3s.yaml ] || sudo chmod 644 /etc/rancher/k3s/k3s.yaml
   mkdir -p ~/.kube && sudo cat /etc/rancher/k3s/k3s.yaml > ~/.kube/config && chmod 600 ~/.kube/config
