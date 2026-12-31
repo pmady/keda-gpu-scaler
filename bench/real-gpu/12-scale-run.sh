@@ -88,8 +88,12 @@ kubectl -n bench get scaledobject vllm -o yaml > "$RESULTS/scaledobject-$LABEL.y
 for i in $(seq 1 "$RUNS"); do
   # Start every run from the same state: one Ready replica, empty queue.
   kubectl -n bench rollout status deploy/vllm --timeout=10m >/dev/null
-  sleep "${SETTLE:-20}"
-  log "run $i/$RUNS"
+  # JITTER=N adds a random 0..N-1 s to the settle time so runs do not all start
+  # at the same phase of the 15 s Prometheus scrape and HPA sync cycles.
+  settle="${SETTLE:-20}"
+  if [ "${JITTER:-0}" -gt 0 ]; then settle=$(( settle + RANDOM % JITTER )); fi
+  sleep "$settle"
+  log "run $i/$RUNS (settle ${settle}s)"
   python3 "$BENCH_DIR/scalewatch.py" run --mode "$LABEL" --model "$MODEL" --run "$i" \
     --out "$RESULTS" --poll "$POLL" --signal "$signal" --target "$target" \
     --concurrency "${CONCURRENCY:-32}" || log "WARN: run $i timed out (kept in CSV as TIMEOUT)"
